@@ -1,0 +1,198 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useAuth } from '../context/AuthContext';
+import { api } from '../lib/api';
+import { getSocket } from '../lib/socket';
+import { Sidebar } from '../components/Sidebar';
+import { ChatWindow } from '../components/ChatWindow';
+import { NewChatModal } from '../components/NewChatModal';
+import type { ChatMessage, LastMessageSummary, Room, TypingEvent } from '../types/chat';
+
+export function ChatPage() {
+  const { user, logout } = useAuth();
+  const [rooms, setRooms] = useState<Room[]>([]);
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [typingByRoom, setTypingByRoom] = useState<Record<string, Record<string, string>>>({});
+  const [newChatOpen, setNewChatOpen] = useState(false);
+
+  const loadRooms = useCallback(async () => {
+    try {
+      const res = await api.listRooms();
+      setRooms(res.rooms);
+    } catch (err) {
+      console.error('Failed to load rooms:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadRooms();
+  }, [loadRooms]);
+
+  // Join active room & load history
+  useEffect(() => {
+    if (!activeRoomId) {
+      setMessages([]);
+      return;
+    }
+
+    let cancelled = false;
+    const socket = getSocket();
+
+    socket?.emit('join_room', activeRoomId);
+    setLoadingMessages(true);
+
+    api
+      .getMessages(activeRoomId)
+      .then((res) => {
+        if (!cancelled) {
+          setMessages(res.messages);
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to load messages:', err);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingMessages(false);
+      });
+
+    return () => {
+      cancelled = true;
+      socket?.emit('leave_room', activeRoomId);
+    };
+  }, [activeRoomId]);
+
+  // Real-time Socket.io listeners
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket) return;
+
+    function handleNewMessage(msg: ChatMessage) {
+      if (msg.roomId === activeRoomId) {
+        setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+      }
+    }
+
+    function handleRoomUpdated(payload: {
+      roomId: string;
+      lastMessage: LastMessageSummary;
+      updatedAt: number;
+    }) {
+      setRooms((prev) => {
+        const exists = prev.some((r) => r.id === payload.roomId);
+        if (!exists) {
+          void loadRooms();
+          return prev;
+        }
+        return prev
+          .map((room) =>
+            room.id === payload.roomId
+              ? { ...room, lastMessage: payload.lastMessage, updatedAt: payload.updatedAt }
+              : room
+          )
+          .sort((a, b) => b.updatedAt - a.updatedAt);
+      });
+    }
+
+    function handleUserTyping(evt: TypingEvent) {
+      if (evt.uid === user?.uid) return;
+      setTypingByRoom((prev) => {
+        const roomMap = { ...(prev[evt.roomId] ?? {}) };
+        if (evt.isTyping) {
+          roomMap[evt.uid] = evt.displayName;
+        } else {
+          delete roomMap[evt.uid];
+        }
+        return { ...prev, [evt.roomId]: roomMap };
+      });
+    }
+
+    function handlePresence(payload: { uid: string; online: boolean }) {
+      setRooms((prev) =>
+        prev.map((room) =>
+          room.type === 'dm' && room.peer?.uid === payload.uid
+            ? { ...room, peer: { ...room.peer, online: payload.online } }
+            : room
+        )
+      );
+    }
+
+    socket.on('new_message', handleNewMessage);
+    socket.on('room_updated', handleRoomUpdated);
+    socket.on('user_typing', handleUserTyping);
+    socket.on('user_presence', handlePresence);
+
+    return () => {
+      socket.off('new_message', handleNewMessage);
+      socket.off('room_updated', handleRoomUpdated);
+      socket.off('user_typing', handleUserTyping);
+      socket.off('user_presence', handlePresence);
+    };
+  }, [activeRoomId, loadRooms, user?.uid]);
+
+  const activeRoom = useMemo(
+    () => rooms.find((r) => r.id === activeRoomId) ?? null,
+    [rooms, activeRoomId]
+  );
+
+  const typingUsers = useMemo(() => {
+    if (!activeRoomId) return [];
+    return Object.values(typingByRoom[activeRoomId] ?? {});
+  }, [activeRoomId, typingByRoom]);
+
+  function handleSendMessage(text: string) {
+    if (!activeRoomId) return;
+    const socket = getSocket();
+    socket?.emit('send_message', { roomId: activeRoomId, text });
+  }
+
+  function handleTypingChange(isTyping: boolean) {
+    if (!activeRoomId) return;
+    const socket = getSocket();
+    socket?.emit(isTyping ? 'typing_start' : 'typing_stop', activeRoomId);
+  }
+
+  function handleRoomReady(room: Room) {
+    setRooms((prev) => {
+      const filtered = prev.filter((r) => r.id !== room.id);
+      return [room, ...filtered];
+    });
+    setActiveRoomId(room.id);
+  }
+
+  const displayName = user?.displayName || user?.email?.split('@')[0] || 'User';
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-slate-950 text-slate-100">
+      <div className={`${activeRoomId ? 'hidden md:flex' : 'flex'} h-full w-full md:w-auto`}>
+        <Sidebar
+          currentUserName={displayName}
+          rooms={rooms}
+          activeRoomId={activeRoomId}
+          onSelectRoom={setActiveRoomId}
+          onOpenNewChat={() => setNewChatOpen(true)}
+          onLogout={logout}
+        />
+      </div>
+
+      <div className={`${activeRoomId ? 'flex' : 'hidden md:flex'} h-full flex-1`}>
+        <ChatWindow
+          room={activeRoom}
+          currentUid={user?.uid ?? ''}
+          messages={messages}
+          typingUsers={typingUsers}
+          loadingMessages={loadingMessages}
+          onSendMessage={handleSendMessage}
+          onTypingChange={handleTypingChange}
+          onBackMobile={() => setActiveRoomId(null)}
+        />
+      </div>
+
+      <NewChatModal
+        open={newChatOpen}
+        onClose={() => setNewChatOpen(false)}
+        onRoomReady={handleRoomReady}
+      />
+    </div>
+  );
+}
