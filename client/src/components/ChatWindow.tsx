@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Send, Users } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, Send, Users } from 'lucide-react';
 import type { ChatMessage, Room } from '../types/chat';
 
 interface ChatWindowProps {
@@ -114,6 +114,9 @@ export function ChatWindow({
         ) : (
           messages.map((msg) => {
             const isMine = msg.senderId === currentUid;
+            const isReadByOthers =
+              isMine && msg.readBy?.some((readerId) => readerId !== currentUid);
+
             return (
               <div
                 key={msg.id}
@@ -133,11 +136,17 @@ export function ChatWindow({
                 >
                   <p className="whitespace-pre-wrap break-words">{msg.text}</p>
                   <div
-                    className={`mt-1 text-right text-[10px] ${
+                    className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
                       isMine ? 'text-indigo-200' : 'text-slate-400'
                     }`}
                   >
-                    {formatMessageTime(msg.createdAt)}
+                    <span>{formatMessageTime(msg.createdAt)}</span>
+                    {isMine &&
+                      (isReadByOthers ? (
+                        <CheckCheck className="h-3.5 w-3.5 text-sky-300" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5 opacity-75" />
+                      ))}
                   </div>
                 </div>
               </div>

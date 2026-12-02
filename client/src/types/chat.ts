@@ -24,6 +24,7 @@ export interface Room {
   updatedAt: number;
   lastMessage: LastMessageSummary | null;
   peer?: UserProfile;
+  unreadCount?: number;
 }
 
 export interface ChatMessage {

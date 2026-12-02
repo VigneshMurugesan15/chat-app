@@ -1,4 +1,5 @@
 import type { Server, Socket } from 'socket.io';
+import { FieldValue } from 'firebase-admin/firestore';
 import { db } from '../config/firebaseAdmin.js';
 import type { AuthUser, ChatMessage, LastMessageSummary, Room } from '../types/index.js';
 
@@ -150,6 +151,44 @@ export function registerSocketHandlers(io: Server): void {
           uid,
           displayName: user.displayName,
           isTyping: false,
+        });
+      }
+    });
+
+    socket.on('mark_read', async (payload: { roomId?: string }) => {
+      const roomId = typeof payload?.roomId === 'string' ? payload.roomId.trim() : '';
+      if (!roomId) return;
+
+      const roomRef = db.collection('rooms').doc(roomId);
+      const roomDoc = await roomRef.get();
+      if (!roomDoc.exists) return;
+
+      const room = roomDoc.data() as Room;
+      if (!room.members.includes(uid)) return;
+
+      const recentSnap = await roomRef
+        .collection('messages')
+        .orderBy('createdAt', 'desc')
+        .limit(50)
+        .get();
+
+      const batch = db.batch();
+      const readMessageIds: string[] = [];
+
+      for (const msgDoc of recentSnap.docs) {
+        const msg = msgDoc.data() as ChatMessage;
+        if (!msg.readBy?.includes(uid)) {
+          batch.update(msgDoc.ref, { readBy: FieldValue.arrayUnion(uid) });
+          readMessageIds.push(msgDoc.id);
+        }
+      }
+
+      if (readMessageIds.length > 0) {
+        await batch.commit();
+        io.to(roomId).emit('messages_read', {
+          roomId,
+          uid,
+          messageIds: readMessageIds,
         });
       }
     });

@@ -95,6 +95,7 @@ export function Sidebar({
             const title =
               room.type === 'dm' ? room.peer?.displayName || 'Direct Message' : room.name;
             const isOnline = room.type === 'dm' && Boolean(room.peer?.online);
+            const unreadCount = room.unreadCount ?? 0;
 
             return (
               <button
@@ -126,11 +127,22 @@ export function Sidebar({
                       {formatTime(room.lastMessage?.createdAt ?? room.updatedAt)}
                     </span>
                   </div>
-                  <p className="truncate text-xs text-slate-400">
-                    {room.lastMessage
-                      ? `${room.lastMessage.senderName}: ${room.lastMessage.text}`
-                      : 'No messages yet'}
-                  </p>
+                  <div className="mt-0.5 flex items-center justify-between gap-2">
+                    <p
+                      className={`truncate text-xs ${
+                        unreadCount > 0 ? 'font-medium text-slate-200' : 'text-slate-400'
+                      }`}
+                    >
+                      {room.lastMessage
+                        ? `${room.lastMessage.senderName}: ${room.lastMessage.text}`
+                        : 'No messages yet'}
+                    </p>
+                    {unreadCount > 0 && (
+                      <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-indigo-500 px-1.5 text-[11px] font-semibold text-white">
+                        {unreadCount > 99 ? '99+' : unreadCount}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </button>
             );

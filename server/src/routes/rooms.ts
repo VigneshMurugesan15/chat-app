@@ -16,12 +16,12 @@ router.get('/', async (req: AuthenticatedRequest, res: Response) => {
     .where('members', 'array-contains', currentUid)
     .get();
 
-  const rooms: Array<Room & { peer?: UserProfile }> = [];
+  const rooms: Array<Room & { peer?: UserProfile; unreadCount: number }> = [];
   const peerIds = new Set<string>();
 
   for (const doc of snapshot.docs) {
     const room = doc.data() as Room;
-    rooms.push(room);
+    rooms.push({ ...room, unreadCount: 0 });
     if (room.type === 'dm') {
       const otherUid = room.members.find((id) => id !== currentUid);
       if (otherUid) peerIds.add(otherUid);
@@ -39,14 +39,33 @@ router.get('/', async (req: AuthenticatedRequest, res: Response) => {
     }
   }
 
-  for (const room of rooms) {
-    if (room.type === 'dm') {
-      const otherUid = room.members.find((id) => id !== currentUid);
-      if (otherUid && peerMap.has(otherUid)) {
-        room.peer = peerMap.get(otherUid);
+  await Promise.all(
+    rooms.map(async (room) => {
+      if (room.type === 'dm') {
+        const otherUid = room.members.find((id) => id !== currentUid);
+        if (otherUid && peerMap.has(otherUid)) {
+          room.peer = peerMap.get(otherUid);
+        }
       }
-    }
-  }
+
+      const recentSnap = await db
+        .collection('rooms')
+        .doc(room.id)
+        .collection('messages')
+        .orderBy('createdAt', 'desc')
+        .limit(50)
+        .get();
+
+      let unread = 0;
+      for (const msgDoc of recentSnap.docs) {
+        const msg = msgDoc.data() as ChatMessage;
+        if (msg.senderId !== currentUid && !msg.readBy?.includes(currentUid)) {
+          unread += 1;
+        }
+      }
+      room.unreadCount = unread;
+    })
+  );
 
   rooms.sort((a, b) => b.updatedAt - a.updatedAt);
   res.json({ rooms });

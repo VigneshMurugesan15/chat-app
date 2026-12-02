@@ -40,6 +40,10 @@ export function ChatPage() {
     const socket = getSocket();
 
     socket?.emit('join_room', activeRoomId);
+    socket?.emit('mark_read', { roomId: activeRoomId });
+    setRooms((prev) =>
+      prev.map((r) => (r.id === activeRoomId ? { ...r, unreadCount: 0 } : r))
+    );
     setLoadingMessages(true);
 
     api
@@ -70,6 +74,9 @@ export function ChatPage() {
     function handleNewMessage(msg: ChatMessage) {
       if (msg.roomId === activeRoomId) {
         setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+        if (msg.senderId !== user?.uid) {
+          socket?.emit('mark_read', { roomId: activeRoomId });
+        }
       }
     }
 
@@ -84,14 +91,38 @@ export function ChatPage() {
           void loadRooms();
           return prev;
         }
+        const isUnread =
+          payload.roomId !== activeRoomId && payload.lastMessage.senderId !== user?.uid;
+
         return prev
           .map((room) =>
             room.id === payload.roomId
-              ? { ...room, lastMessage: payload.lastMessage, updatedAt: payload.updatedAt }
+              ? {
+                  ...room,
+                  lastMessage: payload.lastMessage,
+                  updatedAt: payload.updatedAt,
+                  unreadCount: isUnread ? (room.unreadCount ?? 0) + 1 : 0,
+                }
               : room
           )
           .sort((a, b) => b.updatedAt - a.updatedAt);
       });
+    }
+
+    function handleMessagesRead(payload: {
+      roomId: string;
+      uid: string;
+      messageIds: string[];
+    }) {
+      if (payload.roomId !== activeRoomId) return;
+      const readSet = new Set(payload.messageIds);
+      setMessages((prev) =>
+        prev.map((msg) =>
+          readSet.has(msg.id) && !msg.readBy.includes(payload.uid)
+            ? { ...msg, readBy: [...msg.readBy, payload.uid] }
+            : msg
+        )
+      );
     }
 
     function handleUserTyping(evt: TypingEvent) {
@@ -119,12 +150,14 @@ export function ChatPage() {
 
     socket.on('new_message', handleNewMessage);
     socket.on('room_updated', handleRoomUpdated);
+    socket.on('messages_read', handleMessagesRead);
     socket.on('user_typing', handleUserTyping);
     socket.on('user_presence', handlePresence);
 
     return () => {
       socket.off('new_message', handleNewMessage);
       socket.off('room_updated', handleRoomUpdated);
+      socket.off('messages_read', handleMessagesRead);
       socket.off('user_typing', handleUserTyping);
       socket.off('user_presence', handlePresence);
     };
