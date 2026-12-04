@@ -58,9 +58,10 @@ export const api = {
       body: JSON.stringify({ name, memberIds }),
     });
   },
-  getMessages(roomId: string, limit = 50) {
-    return request<{ messages: ChatMessage[] }>(
-      `/api/rooms/${encodeURIComponent(roomId)}/messages?limit=${limit}`
+  getMessages(roomId: string, limit = 50, before?: number) {
+    const beforeParam = before ? `&before=${before}` : '';
+    return request<{ messages: ChatMessage[]; hasMore: boolean }>(
+      `/api/rooms/${encodeURIComponent(roomId)}/messages?limit=${limit}${beforeParam}`
     );
   },
 };

@@ -8,6 +8,9 @@ interface ChatWindowProps {
   messages: ChatMessage[];
   typingUsers: string[];
   loadingMessages: boolean;
+  hasMoreMessages: boolean;
+  loadingOlder: boolean;
+  onLoadOlder: () => void;
   onSendMessage: (text: string) => void;
   onTypingChange: (isTyping: boolean) => void;
   onBackMobile?: () => void;
@@ -23,6 +26,9 @@ export function ChatWindow({
   messages,
   typingUsers,
   loadingMessages,
+  hasMoreMessages,
+  loadingOlder,
+  onLoadOlder,
   onSendMessage,
   onTypingChange,
   onBackMobile,
@@ -30,10 +36,21 @@ export function ChatWindow({
   const [draft, setDraft] = useState('');
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const typingTimeoutRef = useRef<number | null>(null);
+  const prevLastMsgIdRef = useRef<string | null>(null);
+  const prevRoomIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, typingUsers]);
+    const lastMsgId = messages[messages.length - 1]?.id ?? null;
+    const roomChanged = room?.id !== prevRoomIdRef.current;
+    const hasNewBottomMessage = lastMsgId !== prevLastMsgIdRef.current;
+
+    if (roomChanged || hasNewBottomMessage || typingUsers.length > 0) {
+      bottomRef.current?.scrollIntoView({ behavior: roomChanged ? 'auto' : 'smooth' });
+    }
+
+    prevRoomIdRef.current = room?.id ?? null;
+    prevLastMsgIdRef.current = lastMsgId;
+  }, [room?.id, messages, typingUsers]);
 
   useEffect(() => {
     setDraft('');
@@ -105,6 +122,18 @@ export function ChatWindow({
       </header>
 
       <div className="flex-1 space-y-3 overflow-y-auto p-4">
+        {!loadingMessages && hasMoreMessages && (
+          <div className="flex justify-center pb-2">
+            <button
+              type="button"
+              disabled={loadingOlder}
+              onClick={onLoadOlder}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-800 disabled:opacity-50"
+            >
+              {loadingOlder ? 'Loading older...' : 'Load older messages'}
+            </button>
+          </div>
+        )}
         {loadingMessages ? (
           <p className="py-10 text-center text-sm text-slate-500">Loading messages...</p>
         ) : messages.length === 0 ? (

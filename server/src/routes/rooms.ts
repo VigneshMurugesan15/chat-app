@@ -158,12 +158,13 @@ router.post('/group', async (req: AuthenticatedRequest, res: Response) => {
   res.status(201).json({ room });
 });
 
-// Fetch message history for a room
+// Fetch message history for a room (cursor-based pagination with ?before=<timestamp>)
 router.get('/:roomId/messages', async (req: AuthenticatedRequest, res: Response) => {
   const currentUid = req.user!.uid;
   const roomId = String(req.params.roomId);
   const limitParam = Number(req.query.limit) || 50;
   const limit = Math.min(Math.max(limitParam, 1), 100);
+  const before = req.query.before ? Number(req.query.before) : undefined;
 
   const roomDoc = await db.collection('rooms').doc(roomId).get();
   if (!roomDoc.exists) {
@@ -177,19 +178,26 @@ router.get('/:roomId/messages', async (req: AuthenticatedRequest, res: Response)
     return;
   }
 
-  const messagesSnap = await db
+  let query = db
     .collection('rooms')
     .doc(roomId)
     .collection('messages')
-    .orderBy('createdAt', 'desc')
-    .limit(limit)
-    .get();
+    .orderBy('createdAt', 'desc');
+
+  if (before && Number.isFinite(before)) {
+    query = query.startAfter(before);
+  }
+
+  const messagesSnap = await query.limit(limit).get();
 
   const messages: ChatMessage[] = messagesSnap.docs
     .map((doc) => doc.data() as ChatMessage)
     .reverse();
 
-  res.json({ messages });
+  res.json({
+    messages,
+    hasMore: messagesSnap.docs.length === limit,
+  });
 });
 
 export default router;

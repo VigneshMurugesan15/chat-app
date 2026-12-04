@@ -13,6 +13,8 @@ export function ChatPage() {
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [typingByRoom, setTypingByRoom] = useState<Record<string, Record<string, string>>>({});
   const [newChatOpen, setNewChatOpen] = useState(false);
 
@@ -33,6 +35,7 @@ export function ChatPage() {
   useEffect(() => {
     if (!activeRoomId) {
       setMessages([]);
+      setHasMoreMessages(false);
       return;
     }
 
@@ -45,12 +48,14 @@ export function ChatPage() {
       prev.map((r) => (r.id === activeRoomId ? { ...r, unreadCount: 0 } : r))
     );
     setLoadingMessages(true);
+    setHasMoreMessages(false);
 
     api
       .getMessages(activeRoomId)
       .then((res) => {
         if (!cancelled) {
           setMessages(res.messages);
+          setHasMoreMessages(res.hasMore);
         }
       })
       .catch((err) => {
@@ -173,6 +178,26 @@ export function ChatPage() {
     return Object.values(typingByRoom[activeRoomId] ?? {});
   }, [activeRoomId, typingByRoom]);
 
+  async function handleLoadOlder() {
+    if (!activeRoomId || loadingOlder || messages.length === 0) return;
+
+    const oldestTimestamp = messages[0].createdAt;
+    setLoadingOlder(true);
+    try {
+      const res = await api.getMessages(activeRoomId, 50, oldestTimestamp);
+      setMessages((prev) => {
+        const existingIds = new Set(prev.map((m) => m.id));
+        const olderUnique = res.messages.filter((m) => !existingIds.has(m.id));
+        return [...olderUnique, ...prev];
+      });
+      setHasMoreMessages(res.hasMore);
+    } catch (err) {
+      console.error('Failed to load older messages:', err);
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
+
   function handleSendMessage(text: string) {
     if (!activeRoomId) return;
     const socket = getSocket();
@@ -215,6 +240,9 @@ export function ChatPage() {
           messages={messages}
           typingUsers={typingUsers}
           loadingMessages={loadingMessages}
+          hasMoreMessages={hasMoreMessages}
+          loadingOlder={loadingOlder}
+          onLoadOlder={handleLoadOlder}
           onSendMessage={handleSendMessage}
           onTypingChange={handleTypingChange}
           onBackMobile={() => setActiveRoomId(null)}
